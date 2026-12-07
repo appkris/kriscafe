@@ -19,7 +19,8 @@ export const receiptService = {
     transaction: Transaction,
     items: TransactionItem[],
     storeName: string = 'KrisCafe',
-    storeAddress: string = 'Kantin Sentral'
+    storeAddress: string = 'Kantin Sentral',
+    receiptFooter: string = 'Terima kasih atas kunjungan Anda! Selamat menikmati hidangan.'
   ): string {
     const dateFormatted = new Date(transaction.created_at).toLocaleString('id-ID', {
       dateStyle: 'medium',
@@ -46,12 +47,16 @@ export const receiptService = {
     });
 
     lines.push(`━━━━━━━━━━━━━━━━━━━━━━━━`);
+    if (transaction.discount > 0) {
+      lines.push(`*Subtotal:* ${this.formatRupiah(transaction.subtotal)}`);
+      lines.push(`*Diskon:* -${this.formatRupiah(transaction.discount)}`);
+    }
     lines.push(`*Total Tagihan:* *${this.formatRupiah(transaction.total)}*`);
     lines.push(`*Metode Bayar:* ${transaction.payment_method}`);
     lines.push(`*Jumlah Diterima:* ${this.formatRupiah(transaction.amount_paid)}`);
     lines.push(`*Kembalian:* *${this.formatRupiah(transaction.change_due)}*`);
     lines.push(`━━━━━━━━━━━━━━━━━━━━━━━━`);
-    lines.push(`_Terima kasih atas kunjungan Anda! Selamat menikmati hidangan._`);
+    lines.push(`_${receiptFooter}_`);
 
     return lines.join('\n');
   },
@@ -64,7 +69,8 @@ export const receiptService = {
     transaction: Transaction,
     items: TransactionItem[],
     storeName?: string,
-    storeAddress?: string
+    storeAddress?: string,
+    receiptFooter?: string
   ): string {
     // Normalisasi nomor HP: ubah 08xxx menjadi 628xxx
     let cleanPhone = phoneNumber.replace(/[^0-9]/g, '');
@@ -72,7 +78,7 @@ export const receiptService = {
       cleanPhone = '62' + cleanPhone.slice(1);
     }
 
-    const message = this.generateWhatsAppMessage(transaction, items, storeName, storeAddress);
+    const message = this.generateWhatsAppMessage(transaction, items, storeName, storeAddress, receiptFooter);
     const encodedMessage = encodeURIComponent(message);
 
     if (cleanPhone.length > 5) {

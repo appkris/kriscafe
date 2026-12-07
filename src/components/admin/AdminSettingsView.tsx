@@ -9,7 +9,11 @@ import {
   RefreshCw, 
   Check, 
   ShieldCheck, 
-  HardDrive
+  HardDrive,
+  QrCode,
+  Upload,
+  Trash2,
+  Download
 } from 'lucide-react';
 import { db } from '../../db';
 import { resetDatabaseToDefaults } from '../../db/seed';
@@ -26,6 +30,7 @@ export const AdminSettingsView: React.FC = () => {
   const [storeAddress, setStoreAddress] = useState<string>('Kantin Sentral Lt. 1, Blok B-08');
   const [storePhone, setStorePhone] = useState<string>('081234567890');
   const [receiptFooter, setReceiptFooter] = useState<string>('Terima kasih atas kunjungannya!');
+  const [qrisImage, setQrisImage] = useState<string>('');
   const [profileSavedMsg, setProfileSavedMsg] = useState<string | null>(null);
 
   // PIN Management State
@@ -36,6 +41,7 @@ export const AdminSettingsView: React.FC = () => {
   // Database Reset State
   const [isResetting, setIsResetting] = useState<boolean>(false);
   const [resetSuccessMsg, setResetSuccessMsg] = useState<string | null>(null);
+  const [backupMsg, setBackupMsg] = useState<string | null>(null);
 
   // Live Counts from IndexedDB
   const menuCount = useLiveQuery(() => db.menus.count(), []);
@@ -52,6 +58,7 @@ export const AdminSettingsView: React.FC = () => {
       const address = await db.settings.get('store_address');
       const phone = await db.settings.get('store_phone');
       const footer = await db.settings.get('receipt_footer');
+      const qris = await db.settings.get('qris_image');
       const pins = await getStoredPins();
 
       if (!isMounted) return;
@@ -61,6 +68,7 @@ export const AdminSettingsView: React.FC = () => {
       if (address) setStoreAddress(address.value);
       if (phone) setStorePhone(phone.value);
       if (footer) setReceiptFooter(footer.value);
+      if (qris) setQrisImage(qris.value);
 
       setCashierPin(pins.cashierPin);
       setAdminPin(pins.adminPin);
@@ -80,8 +88,9 @@ export const AdminSettingsView: React.FC = () => {
     await db.settings.put({ key: 'store_address', value: storeAddress });
     await db.settings.put({ key: 'store_phone', value: storePhone });
     await db.settings.put({ key: 'receipt_footer', value: receiptFooter });
+    await db.settings.put({ key: 'qris_image', value: qrisImage });
 
-    setProfileSavedMsg('✅ Profil kafe & format struk berhasil disimpan!');
+    setProfileSavedMsg('✅ Profil kafe, QRIS & format struk berhasil disimpan!');
     setTimeout(() => setProfileSavedMsg(null), 3000);
   };
 
@@ -118,6 +127,107 @@ export const AdminSettingsView: React.FC = () => {
         setTimeout(() => setResetSuccessMsg(null), 3000);
       }
     });
+  };
+
+  const handleExportBackup = async () => {
+    try {
+      const [categories, menus, transactions, transaction_items, cashier_shifts, settings, held_orders] =
+        await Promise.all([
+          db.categories.toArray(),
+          db.menus.toArray(),
+          db.transactions.toArray(),
+          db.transaction_items.toArray(),
+          db.cashier_shifts.toArray(),
+          db.settings.toArray(),
+          db.held_orders.toArray()
+        ]);
+
+      const payload = {
+        app: 'KrisCafePOS',
+        schemaVersion: 2,
+        exportedAt: new Date().toISOString(),
+        tables: {
+          categories,
+          menus,
+          transactions,
+          transaction_items,
+          cashier_shifts,
+          settings,
+          held_orders
+        }
+      };
+
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `kriscafe-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      setBackupMsg('✅ File backup JSON berhasil diunduh!');
+      setTimeout(() => setBackupMsg(null), 3500);
+    } catch (err) {
+      console.error('Export backup error:', err);
+      setBackupMsg('❌ Gagal membuat file backup.');
+    }
+  };
+
+  const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || ''));
+        if (parsed?.app !== 'KrisCafePOS' || !parsed?.tables) {
+          setBackupMsg('❌ Format file backup tidak valid untuk KrisCafe POS.');
+          return;
+        }
+
+        useConfirmStore.getState().showConfirm({
+          title: 'Pulihkan Data dari Backup?',
+          message: `Seluruh data saat ini akan diganti dengan data dari file backup (${parsed.exportedAt ? new Date(parsed.exportedAt).toLocaleString('id-ID') : 'tanpa tanggal'}). Lanjutkan?`,
+          confirmText: 'Ya, Pulihkan Backup',
+          cancelText: 'Batal',
+          variant: 'danger',
+          onConfirm: async () => {
+            const t = parsed.tables;
+            await db.transaction(
+              'rw',
+              [db.categories, db.menus, db.transactions, db.transaction_items, db.cashier_shifts, db.settings, db.held_orders],
+              async () => {
+                await Promise.all([
+                  db.categories.clear(),
+                  db.menus.clear(),
+                  db.transactions.clear(),
+                  db.transaction_items.clear(),
+                  db.cashier_shifts.clear(),
+                  db.settings.clear(),
+                  db.held_orders.clear()
+                ]);
+                if (Array.isArray(t.categories) && t.categories.length) await db.categories.bulkPut(t.categories);
+                if (Array.isArray(t.menus) && t.menus.length) await db.menus.bulkPut(t.menus);
+                if (Array.isArray(t.transactions) && t.transactions.length) await db.transactions.bulkPut(t.transactions);
+                if (Array.isArray(t.transaction_items) && t.transaction_items.length) await db.transaction_items.bulkPut(t.transaction_items);
+                if (Array.isArray(t.cashier_shifts) && t.cashier_shifts.length) await db.cashier_shifts.bulkPut(t.cashier_shifts);
+                if (Array.isArray(t.settings) && t.settings.length) await db.settings.bulkPut(t.settings);
+                if (Array.isArray(t.held_orders) && t.held_orders.length) await db.held_orders.bulkPut(t.held_orders);
+              }
+            );
+            setBackupMsg('✅ Data berhasil dipulihkan dari file backup!');
+            setTimeout(() => setBackupMsg(null), 4000);
+          }
+        });
+      } catch {
+        setBackupMsg('❌ File JSON rusak atau tidak dapat dibaca.');
+      }
+    };
+    reader.readAsText(file);
   };
 
   return (
@@ -202,6 +312,72 @@ export const AdminSettingsView: React.FC = () => {
                 onChange={(e) => setReceiptFooter(e.target.value)}
                 placeholder="Contoh: Terima kasih atas kunjungannya!"
               />
+            </div>
+
+            <div className="admin-form-group admin-form-group--full">
+              <label className="admin-form-label">Gambar QRIS Statis Kafe (Opsional)</label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
+                {qrisImage ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', backgroundColor: 'var(--bg-surface-elevated)', padding: 'var(--space-2)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-subtle)' }}>
+                    <img
+                      src={qrisImage}
+                      alt="QRIS Toko"
+                      style={{ width: 72, height: 72, objectFit: 'contain', background: '#fff', borderRadius: 6 }}
+                    />
+                    <button
+                      type="button"
+                      className="admin-btn-save"
+                      style={{ backgroundColor: 'rgba(239,68,68,0.15)', color: '#F87171', borderColor: 'rgba(239,68,68,0.3)', padding: '6px 12px', fontSize: 'var(--text-xs)' }}
+                      onClick={() => setQrisImage('')}
+                    >
+                      <Trash2 size={14} /> Hapus QRIS
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', color: 'var(--text-muted)', fontSize: 'var(--text-xs)' }}>
+                    <QrCode size={20} />
+                    <span>Belum ada gambar QRIS khusus (menggunakan QR default saat checkout)</span>
+                  </div>
+                )}
+
+                <label
+                  htmlFor="inputQrisUpload"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '8px 14px',
+                    borderRadius: 'var(--radius-md)',
+                    backgroundColor: 'var(--bg-surface-elevated)',
+                    border: '1px solid var(--border-strong)',
+                    color: 'var(--text-primary)',
+                    fontSize: 'var(--text-xs)',
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Upload size={14} />
+                  <span>{qrisImage ? 'Ganti Gambar QRIS' : 'Upload Gambar QRIS'}</span>
+                  <input
+                    id="inputQrisUpload"
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        if (typeof reader.result === 'string') {
+                          setQrisImage(reader.result);
+                        }
+                      };
+                      reader.readAsDataURL(file);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
             </div>
 
             {profileSavedMsg && (
@@ -319,6 +495,31 @@ export const AdminSettingsView: React.FC = () => {
             <button
               type="button"
               className="admin-btn-save"
+              onClick={handleExportBackup}
+            >
+              <Download size={15} />
+              Export Backup (.json)
+            </button>
+
+            <label
+              htmlFor="inputRestoreBackup"
+              className="admin-btn-save"
+              style={{ backgroundColor: 'var(--bg-surface-elevated)', color: 'var(--text-primary)', borderColor: 'var(--border-strong)', cursor: 'pointer' }}
+            >
+              <Upload size={15} />
+              Restore Backup (.json)
+              <input
+                id="inputRestoreBackup"
+                type="file"
+                accept="application/json,.json"
+                style={{ display: 'none' }}
+                onChange={handleImportBackup}
+              />
+            </label>
+
+            <button
+              type="button"
+              className="admin-btn-save"
               style={{ backgroundColor: 'var(--bg-surface-elevated)', color: 'var(--text-secondary)', borderColor: 'var(--border-strong)' }}
               onClick={handleResetData}
               disabled={isResetting}
@@ -327,6 +528,12 @@ export const AdminSettingsView: React.FC = () => {
               {isResetting ? 'Memulihkan Data...' : 'Reset Menu ke Data Demo Awal'}
             </button>
           </div>
+
+          {backupMsg && (
+            <div style={{ color: backupMsg.startsWith('✅') ? 'var(--status-success)' : 'var(--status-danger)', fontSize: 'var(--text-xs)', fontWeight: 600 }}>
+              {backupMsg}
+            </div>
+          )}
 
           {resetSuccessMsg && (
             <div style={{ color: 'var(--status-success)', fontSize: 'var(--text-xs)', fontWeight: 600 }}>

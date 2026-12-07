@@ -9,12 +9,17 @@ import {
   Lock,
   LogOut,
   Shield,
-  User
+  User,
+  Sun,
+  Moon,
+  Menu,
+  X
 } from 'lucide-react';
 import { db, menuRepository } from '../db';
 import type { MenuItem } from '../types/database';
 import { useCartStore } from '../store/cartStore';
 import { useAuthStore } from '../store/authStore';
+import { useThemeStore } from '../store/themeStore';
 import { LoginPage } from '../components/auth/LoginPage';
 import { CategoryTabs } from '../components/pos/CategoryTabs';
 import { SearchBar } from '../components/pos/SearchBar';
@@ -32,12 +37,14 @@ type MainViewTab = 'pos' | 'reports' | 'menus' | 'settings';
 
 export const PosPage: React.FC = () => {
   const { currentSession, isScreenLocked, lockScreen, logout, initAuth } = useAuthStore();
+  const { theme, toggleTheme } = useThemeStore();
 
   const [activeTab, setActiveTab] = useState<MainViewTab>('pos');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [notesModalMenu, setNotesModalMenu] = useState<MenuItem | null>(null);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState<boolean>(false);
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState<boolean>(false);
 
   const { items: cartItems, addItem, setIsMobileCartOpen } = useCartStore();
   const totalCartQuantity = useMemo(() => cartItems.reduce((acc, i) => acc + i.quantity, 0), [cartItems]);
@@ -112,9 +119,9 @@ export const PosPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Navigation Tab Selector: HANYA DITAMPILKAN JIKA ROLE ADMIN */}
+          {/* Navigation Tab Selector: HANYA DITAMPILKAN JIKA ROLE ADMIN (Desktop inline, Mobile via Hamburger) */}
           {isAdmin && (
-            <div style={{ display: 'flex', gap: 'var(--space-1)', backgroundColor: 'var(--bg-app)', padding: '3px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-subtle)' }}>
+            <div className="pos-admin-nav">
               <button
                 type="button"
                 id="tab-btn-pos"
@@ -182,13 +189,24 @@ export const PosPage: React.FC = () => {
 
             <button
               type="button"
+              id="btn-toggle-theme"
+              className="pos-icon-btn pos-icon-btn--square"
+              onClick={toggleTheme}
+              title={theme === 'dark' ? 'Beralih ke Mode Terang (Light Mode)' : 'Beralih ke Mode Gelap (Dark Mode)'}
+              aria-label="Ganti Tema"
+            >
+              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
+
+            <button
+              type="button"
               id="btn-lock-screen"
-              className="pos-icon-btn"
+              className="pos-icon-btn pos-icon-btn--square"
               onClick={lockScreen}
               title="Kunci Layar Sentuh"
+              aria-label="Kunci Layar Sentuh"
             >
-              <Lock size={14} />
-              <span className="hide-mobile">Kunci</span>
+              <Lock size={15} />
             </button>
 
             <button
@@ -200,10 +218,62 @@ export const PosPage: React.FC = () => {
               style={{ color: 'var(--status-danger)', borderColor: 'rgba(239, 68, 68, 0.3)' }}
             >
               <LogOut size={14} />
-              <span>Keluar</span>
+              <span className="hide-mobile">Keluar</span>
             </button>
+
+            {isAdmin && (
+              <button
+                type="button"
+                id="btn-mobile-nav-toggle"
+                className="pos-icon-btn pos-icon-btn--square pos-mobile-hamburger-btn"
+                onClick={() => setIsMobileNavOpen((prev) => !prev)}
+                title="Menu Navigasi"
+                aria-label="Menu Navigasi"
+                aria-expanded={isMobileNavOpen}
+              >
+                {isMobileNavOpen ? <X size={16} /> : <Menu size={16} />}
+              </button>
+            )}
           </div>
         </header>
+
+        {/* Mobile Hamburger Navigation Drawer (Admin) */}
+        {isAdmin && isMobileNavOpen && (
+          <nav className="pos-mobile-nav-drawer" aria-label="Navigasi Mobile">
+            <button
+              type="button"
+              className={`pos-mobile-nav-item ${activeTab === 'pos' ? 'active' : ''}`}
+              onClick={() => { setActiveTab('pos'); setIsMobileNavOpen(false); }}
+            >
+              <ShoppingBag size={16} />
+              <span>Kasir</span>
+            </button>
+            <button
+              type="button"
+              className={`pos-mobile-nav-item ${activeTab === 'reports' ? 'active' : ''}`}
+              onClick={() => { setActiveTab('reports'); setIsMobileNavOpen(false); }}
+            >
+              <TrendingUp size={16} />
+              <span>Laporan & Shift</span>
+            </button>
+            <button
+              type="button"
+              className={`pos-mobile-nav-item ${activeTab === 'menus' ? 'active' : ''}`}
+              onClick={() => { setActiveTab('menus'); setIsMobileNavOpen(false); }}
+            >
+              <SlidersHorizontal size={16} />
+              <span>Kelola Menu</span>
+            </button>
+            <button
+              type="button"
+              className={`pos-mobile-nav-item ${activeTab === 'settings' ? 'active' : ''}`}
+              onClick={() => { setActiveTab('settings'); setIsMobileNavOpen(false); }}
+            >
+              <Sliders size={16} />
+              <span>Pengaturan</span>
+            </button>
+          </nav>
+        )}
 
         {/* Dynamic View Body based on Active Tab */}
         {activeTab === 'pos' ? (

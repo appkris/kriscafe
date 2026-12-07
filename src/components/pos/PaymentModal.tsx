@@ -6,13 +6,15 @@ import {
   Send,
   CheckCircle2,
   RotateCcw,
-  X
+  X,
+  Bluetooth
 } from 'lucide-react';
 import { useCartStore } from '../../store/cartStore';
-import { transactionRepository, shiftRepository } from '../../db';
+import { transactionRepository, shiftRepository, settingsRepository } from '../../db';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { PaymentMethod, Transaction, TransactionItem } from '../../types/database';
 import { receiptService } from '../../services/receiptService';
+import { bluetoothPrinterService } from '../../services/bluetoothPrinterService';
 import { ThermalReceipt58 } from '../receipt/ThermalReceipt58';
 import { Button } from '../common/Button';
 import './PaymentModal.css';
@@ -26,12 +28,19 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
   const {
     items,
     orderType,
+    tableNumber,
+    customerName,
     getSubtotal,
+    getDiscountAmount,
+    getTotal,
     clearCart
   } = useCartStore();
 
   const activeShift = useLiveQuery(() => shiftRepository.getCurrentOpenShift(), []);
-  const total = getSubtotal();
+  const storeProfile = useLiveQuery(() => settingsRepository.getStoreProfile(), []);
+  const subtotal = getSubtotal();
+  const discountAmount = getDiscountAmount();
+  const total = getTotal();
 
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
   const [cashGiven, setCashGiven] = useState<number>(total);
@@ -49,6 +58,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
   } | null>(null);
 
   const [whatsappPhone, setWhatsappPhone] = useState<string>('');
+  const [btStatusMsg, setBtStatusMsg] = useState<string | null>(null);
+  const [isBtPrinting, setIsBtPrinting] = useState<boolean>(false);
 
   // Ref untuk mengunci eksekusi pembayaran agar tidak terjadi double submit / double invoice
   const isSubmittingRef = useRef<boolean>(false);
@@ -61,8 +72,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
       setCompletedData(null);
       setPaymentMethod('CASH');
       setWhatsappPhone('');
-      setTableNumberInput('');
-      setCustomerNameInput('');
+      setTableNumberInput(tableNumber || '');
+      setCustomerNameInput(customerName || '');
       setIsProcessing(false);
       isSubmittingRef.current = false;
     }
@@ -109,7 +120,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
 
       // Simpan atomik ke IndexedDB & potong stok
       const result = await transactionRepository.create({
-        subtotal: total,
+        subtotal: subtotal,
+        discount: discountAmount,
         total: total,
         paymentMethod: paymentMethod,
         amountPaid: amountPaid,
@@ -137,12 +149,38 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
     receiptService.triggerPrint();
   };
 
+  const handlePrintBluetooth = async () => {
+    if (!completedData) return;
+    try {
+      setIsBtPrinting(true);
+      setBtStatusMsg(null);
+      if (!bluetoothPrinterService.isConnected()) {
+        const deviceName = await bluetoothPrinterService.connect();
+        setBtStatusMsg(`Terhubung ke ${deviceName}, mencetak...`);
+      }
+      await bluetoothPrinterService.printReceipt(
+        completedData.transaction,
+        completedData.items,
+        storeProfile
+      );
+      setBtStatusMsg(`✅ Struk terkirim ke ${bluetoothPrinterService.getDeviceName() || 'Printer BT'}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mencetak via Bluetooth';
+      setBtStatusMsg(`❌ ${msg}`);
+    } finally {
+      setIsBtPrinting(false);
+    }
+  };
+
   const handleSendWhatsApp = () => {
     if (!completedData) return;
     const url = receiptService.generateWhatsAppUrl(
       whatsappPhone,
       completedData.transaction,
-      completedData.items
+      completedData.items,
+      storeProfile?.storeName,
+      storeProfile?.storeAddress,
+      storeProfile?.receiptFooter
     );
     window.open(url, '_blank');
   };
@@ -178,7 +216,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
                 <div>
                   <div className="total-callout-label">Total Tagihan</div>
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                    {orderType} • {items.length} item
+                    {orderType} • {items.length} item{discountAmount > 0 ? ` • Diskon -${receiptService.formatRupiah(discountAmount)}` : ''}
                   </div>
                 </div>
                 <div className="total-callout-val">
@@ -328,12 +366,20 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
                 /* Jika Metode: QRIS */
                 <div className="qris-display-box">
                   <div className="qris-badge-tag">QRIS PEMBAYARAN</div>
-                  <div style={{ fontSize: 'var(--text-xs)', color: '#4B5563' }}>
-                    KrisCafe Kantin Sentral
+                  <div style={{ fontSize: 'var(--text-xs)', color: '#4B5563', fontWeight: 600 }}>
+                    {storeProfile?.storeName || 'KrisCafe'} • {storeProfile?.storeAddress || 'Kantin Sentral'}
                   </div>
 
-                  {/* Stylized QR Code SVG Representation */}
-                  <svg className="qris-svg-qr" viewBox="0 0 100 100" fill="none">
+                  {storeProfile?.qrisImage ? (
+                    <img
+                      src={storeProfile.qrisImage}
+                      alt="QRIS Toko"
+                      className="qris-svg-qr"
+                      style={{ objectFit: 'contain', borderRadius: 8 }}
+                    />
+                  ) : (
+                    /* Stylized QR Code SVG Representation (Fallback jika belum upload QRIS) */
+                    <svg className="qris-svg-qr" viewBox="0 0 100 100" fill="none">
                     <rect width="100" height="100" fill="white" />
                     {/* Corner 1 */}
                     <rect x="10" y="10" width="24" height="24" fill="black" />
@@ -357,7 +403,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
                     <rect x="65" y="55" width="10" height="10" fill="black" />
                     <rect x="55" y="75" width="8" height="8" fill="black" />
                     <rect x="75" y="75" width="12" height="12" fill="black" />
-                  </svg>
+                    </svg>
+                  )}
 
                   <div style={{ fontSize: 'var(--text-xs)', color: '#1F2937', fontWeight: 600 }}>
                     Total: {receiptService.formatRupiah(total)}
@@ -506,6 +553,19 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
                     Cetak Struk
                   </Button>
 
+                  {bluetoothPrinterService.isSupported() && (
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      icon={<Bluetooth size={17} />}
+                      disabled={isBtPrinting}
+                      onClick={handlePrintBluetooth}
+                      title="Cetak langsung ke printer thermal 58mm via Bluetooth"
+                    >
+                      {isBtPrinting ? 'Mencetak...' : bluetoothPrinterService.isConnected() ? 'Cetak BT' : 'Printer BT'}
+                    </Button>
+                  )}
+
                   <div className="success-whatsapp-box">
                     <div className="success-wa-input-wrap">
                       <Send size={15} className="success-wa-icon" />
@@ -527,6 +587,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose }) =
                     </button>
                   </div>
                 </div>
+                {btStatusMsg && (
+                  <div style={{ fontSize: 'var(--text-xs)', marginTop: 'var(--space-2)', color: btStatusMsg.startsWith('✅') ? 'var(--status-success)' : 'var(--text-secondary)' }}>
+                    {btStatusMsg}
+                  </div>
+                )}
               </div>
             </div>
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Coffee, Shield, User, Delete, Sparkles } from 'lucide-react';
+import { Coffee, Shield, User, Delete, Sparkles, Sun, Moon } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
+import { useThemeStore } from '../../store/themeStore';
 import type { UserRole } from '../../types/auth';
 import './LoginPage.css';
 
@@ -11,6 +12,7 @@ export const LoginPage: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string>('');
 
   const { loginWithPin } = useAuthStore();
+  const { theme, toggleTheme } = useThemeStore();
 
   const handleDigit = useCallback((digit: string) => {
     if (pin.length < 4) {
@@ -74,6 +76,32 @@ export const LoginPage: React.FC = () => {
 
   return (
     <div className="login-container">
+      <button
+        type="button"
+        onClick={toggleTheme}
+        title={theme === 'dark' ? 'Beralih ke Mode Terang' : 'Beralih ke Mode Gelap'}
+        style={{
+          position: 'fixed',
+          top: '16px',
+          right: '16px',
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '6px',
+          padding: '8px 14px',
+          borderRadius: 'var(--radius-full)',
+          backgroundColor: 'var(--bg-surface)',
+          border: '1px solid var(--border-strong)',
+          color: 'var(--text-primary)',
+          fontSize: 'var(--text-xs)',
+          fontWeight: 600,
+          cursor: 'pointer',
+          boxShadow: 'var(--shadow-sm)'
+        }}
+      >
+        {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+        <span>{theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
+      </button>
+
       <div className="login-card">
         {/* Brand Header */}
         <div className="login-brand-header">

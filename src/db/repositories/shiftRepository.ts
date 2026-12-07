@@ -70,5 +70,14 @@ export const shiftRepository = {
       .toArray();
 
     return cashTransactions.reduce((acc, t) => acc + t.total, 0);
+  },
+
+  async getRecentClosedShifts(limit: number = 10): Promise<CashierShift[]> {
+    return await db.cashier_shifts
+      .where('status')
+      .equals('CLOSED')
+      .reverse()
+      .limit(limit)
+      .toArray();
   }
 };

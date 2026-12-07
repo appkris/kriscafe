@@ -5,7 +5,8 @@ import type {
   Transaction, 
   TransactionItem, 
   CashierShift, 
-  StoreSetting 
+  StoreSetting,
+  HeldOrder
 } from '../types/database';
 
 export class KrisCafeDatabase extends Dexie {
@@ -15,6 +16,7 @@ export class KrisCafeDatabase extends Dexie {
   transaction_items!: Table<TransactionItem, string>;
   cashier_shifts!: Table<CashierShift, string>;
   settings!: Table<StoreSetting, string>;
+  held_orders!: Table<HeldOrder, string>;
 
   constructor() {
     super('KrisCafeDB');
@@ -26,6 +28,16 @@ export class KrisCafeDatabase extends Dexie {
       transaction_items: 'id, transaction_id, menu_id',
       cashier_shifts: 'id, cashier_name, status, start_time',
       settings: 'key'
+    });
+
+    this.version(2).stores({
+      categories: 'id, name, display_order',
+      menus: 'id, category_id, name, is_active, is_unlimited_stock',
+      transactions: 'id, invoice_number, payment_method, order_type, status, synced_to_server, created_at',
+      transaction_items: 'id, transaction_id, menu_id',
+      cashier_shifts: 'id, cashier_name, status, start_time',
+      settings: 'key',
+      held_orders: 'id, created_at'
     });
   }
 }

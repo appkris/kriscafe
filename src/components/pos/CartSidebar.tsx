@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { 
   ShoppingBag, 
   Trash2, 
@@ -7,8 +8,13 @@ import {
   Utensils, 
   Package, 
   ArrowRight,
-  X
+  X,
+  PauseCircle,
+  FolderOpen,
+  Tag
 } from 'lucide-react';
+import { db } from '../../db';
+import type { DiscountType, HeldOrder } from '../../types/database';
 import { useCartStore } from '../../store/cartStore';
 import { useConfirmStore } from '../../store/confirmStore';
 import { Button } from '../common/Button';
@@ -22,19 +28,35 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({ onProceedToCheckout })
   const {
     items,
     orderType,
+    tableNumber,
+    customerName,
+    discountType,
+    discountValue,
     isMobileCartOpen,
     removeItem,
     updateQuantity,
     setOrderType,
+    setDiscount,
     setIsMobileCartOpen,
+    loadFromHeldOrder,
     clearCart,
     getSubtotal,
+    getDiscountAmount,
+    getTotal,
     getTotalItems
   } = useCartStore();
 
   const showConfirm = useConfirmStore((s) => s.showConfirm);
+  const heldOrders = useLiveQuery(() => db.held_orders.orderBy('created_at').reverse().toArray(), []) || [];
+
+  const [showDiscountBox, setShowDiscountBox] = useState(false);
+  const [isHoldModalOpen, setIsHoldModalOpen] = useState(false);
+  const [holdLabelInput, setHoldLabelInput] = useState('');
+  const [isHeldListOpen, setIsHeldListOpen] = useState(false);
 
   const subtotal = getSubtotal();
+  const discountAmount = getDiscountAmount();
+  const total = getTotal();
   const totalItems = getTotalItems();
 
   const formatRupiah = (val: number) => {
@@ -55,8 +77,64 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({ onProceedToCheckout })
       variant: 'danger',
       onConfirm: () => {
         clearCart();
+        setShowDiscountBox(false);
       }
     });
+  };
+
+  const handleOpenHoldModal = () => {
+    if (items.length === 0) return;
+    const defaultLabel =
+      customerName.trim() ||
+      (orderType === 'DINE_IN' ? `Meja ${tableNumber || '01'}` : `Takeaway ${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`);
+    setHoldLabelInput(defaultLabel);
+    setIsHoldModalOpen(true);
+  };
+
+  const handleConfirmHoldOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (items.length === 0) return;
+    const label = holdLabelInput.trim() || `Pesanan ${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`;
+    const newHeld: HeldOrder = {
+      id: `hold-${Date.now()}`,
+      label,
+      order_type: orderType,
+      table_number: tableNumber,
+      customer_name: customerName,
+      discount_type: discountType,
+      discount_value: discountValue,
+      items: [...items],
+      created_at: new Date().toISOString()
+    };
+    await db.held_orders.add(newHeld);
+    clearCart();
+    setShowDiscountBox(false);
+    setIsHoldModalOpen(false);
+  };
+
+  const handleResumeHeldOrder = async (order: HeldOrder) => {
+    const applyOrder = async () => {
+      loadFromHeldOrder(order);
+      await db.held_orders.delete(order.id);
+      setIsHeldListOpen(false);
+    };
+
+    if (items.length > 0) {
+      showConfirm({
+        title: 'Ganti Pesanan Aktif?',
+        message: `Keranjang saat ini masih berisi ${totalItems} item. Muat pesanan "${order.label}" dan timpa keranjang saat ini?`,
+        confirmText: 'Ya, Muat Pesanan',
+        cancelText: 'Batal',
+        variant: 'warning',
+        onConfirm: applyOrder
+      });
+    } else {
+      await applyOrder();
+    }
+  };
+
+  const handleDeleteHeldOrder = async (orderId: string) => {
+    await db.held_orders.delete(orderId);
   };
 
   return (
@@ -85,6 +163,18 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({ onProceedToCheckout })
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+              {heldOrders.length > 0 && (
+                <button
+                  type="button"
+                  className="cart-held-badge-btn"
+                  onClick={() => setIsHeldListOpen(true)}
+                  title="Lihat pesanan tersimpan (Open Bill)"
+                >
+                  <FolderOpen size={13} />
+                  <span>Tersimpan ({heldOrders.length})</span>
+                </button>
+              )}
+
               {items.length > 0 && (
                 <button
                   type="button"
@@ -202,29 +292,196 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({ onProceedToCheckout })
 
         {/* Cart Footer / Checkout Trigger */}
         <div className="cart-footer">
+          {/* Toggle & Input Diskon */}
+          {items.length > 0 && (
+            <div className="cart-discount-section">
+              {!showDiscountBox && discountAmount === 0 ? (
+                <button
+                  type="button"
+                  className="cart-discount-toggle-btn"
+                  onClick={() => setShowDiscountBox(true)}
+                >
+                  <Tag size={13} />
+                  <span>+ Tambah Diskon</span>
+                </button>
+              ) : (
+                <div className="cart-discount-box">
+                  <div className="cart-discount-type-group">
+                    <button
+                      type="button"
+                      className={`cart-discount-type-btn ${discountType === 'NOMINAL' ? 'active' : ''}`}
+                      onClick={() => setDiscount('NOMINAL', discountValue)}
+                    >
+                      Rp
+                    </button>
+                    <button
+                      type="button"
+                      className={`cart-discount-type-btn ${discountType === 'PERCENT' ? 'active' : ''}`}
+                      onClick={() => setDiscount('PERCENT', Math.min(100, discountValue))}
+                    >
+                      %
+                    </button>
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    max={discountType === 'PERCENT' ? 100 : subtotal}
+                    className="cart-discount-input"
+                    placeholder={discountType === 'PERCENT' ? '0 - 100%' : 'Nominal Rp'}
+                    value={discountValue || ''}
+                    onChange={(e) => setDiscount(discountType as DiscountType, Number(e.target.value) || 0)}
+                  />
+                  <button
+                    type="button"
+                    className="cart-discount-clear-btn"
+                    onClick={() => {
+                      setDiscount('NOMINAL', 0);
+                      setShowDiscountBox(false);
+                    }}
+                    title="Hapus Diskon"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="cart-summary-line">
             <span className="cart-summary-label">Subtotal</span>
             <span className="cart-summary-val">{formatRupiah(subtotal)}</span>
           </div>
+          {discountAmount > 0 && (
+            <div className="cart-summary-line">
+              <span className="cart-summary-label" style={{ color: 'var(--status-success)' }}>
+                Diskon {discountType === 'PERCENT' ? `(${Math.min(100, discountValue)}%)` : ''}
+              </span>
+              <span className="cart-summary-val" style={{ color: 'var(--status-success)' }}>
+                -{formatRupiah(discountAmount)}
+              </span>
+            </div>
+          )}
           <div className="cart-summary-line cart-summary-line--total">
             <span className="cart-summary-label">Total Tagihan</span>
-            <span className="cart-summary-val total-amount">{formatRupiah(subtotal)}</span>
+            <span className="cart-summary-val total-amount">{formatRupiah(total)}</span>
           </div>
 
-          <Button
-            variant="primary"
-            size="lg"
-            disabled={items.length === 0}
-            onClick={() => {
-              setIsMobileCartOpen(false);
-              onProceedToCheckout();
-            }}
-            icon={<ArrowRight size={18} />}
-          >
-            Bayar ({totalItems} item)
-          </Button>
+          <div className="cart-footer-actions">
+            {items.length > 0 && (
+              <Button
+                variant="secondary"
+                size="lg"
+                onClick={handleOpenHoldModal}
+                icon={<PauseCircle size={18} />}
+                title="Simpan pesanan sementara (Open Bill)"
+              >
+                Simpan
+              </Button>
+            )}
+            <Button
+              variant="primary"
+              size="lg"
+              disabled={items.length === 0}
+              onClick={() => {
+                setIsMobileCartOpen(false);
+                onProceedToCheckout();
+              }}
+              icon={<ArrowRight size={18} />}
+              style={{ flex: 1 }}
+            >
+              Bayar ({totalItems})
+            </Button>
+          </div>
         </div>
       </aside>
+
+      {/* Modal Simpan Pesanan Sementara (Hold Order) */}
+      {isHoldModalOpen && (
+        <div className="cart-modal-overlay" onClick={() => setIsHoldModalOpen(false)}>
+          <div className="cart-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="cart-modal-header">
+              <span>Simpan Pesanan Sementara</span>
+              <button type="button" className="cart-modal-close" onClick={() => setIsHoldModalOpen(false)}>
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmHoldOrder} className="cart-modal-body">
+              <label className="cart-modal-label" htmlFor="inputHoldLabel">
+                Label / Nama Meja atau Pelanggan
+              </label>
+              <input
+                id="inputHoldLabel"
+                type="text"
+                className="cart-modal-input"
+                value={holdLabelInput}
+                onChange={(e) => setHoldLabelInput(e.target.value)}
+                placeholder="Contoh: Meja 04 / Mas Budi"
+                autoFocus
+              />
+              <div className="cart-modal-actions">
+                <Button variant="ghost" size="md" type="button" onClick={() => setIsHoldModalOpen(false)}>
+                  Batal
+                </Button>
+                <Button variant="primary" size="md" type="submit" icon={<PauseCircle size={16} />}>
+                  Simpan ke Daftar
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Daftar Pesanan Tersimpan (Open Bills) */}
+      {isHeldListOpen && (
+        <div className="cart-modal-overlay" onClick={() => setIsHeldListOpen(false)}>
+          <div className="cart-modal-card cart-modal-card--wide" onClick={(e) => e.stopPropagation()}>
+            <div className="cart-modal-header">
+              <span>Pesanan Tersimpan ({heldOrders.length})</span>
+              <button type="button" className="cart-modal-close" onClick={() => setIsHeldListOpen(false)}>
+                <X size={18} />
+              </button>
+            </div>
+            <div className="cart-modal-body">
+              {heldOrders.length === 0 ? (
+                <p style={{ color: 'var(--text-muted)', fontSize: 'var(--text-sm)', textAlign: 'center', margin: 'var(--space-4) 0' }}>
+                  Belum ada pesanan yang disimpan sementara.
+                </p>
+              ) : (
+                <div className="held-orders-list">
+                  {heldOrders.map((order) => {
+                    const orderSub = order.items.reduce((s, it) => s + it.price * it.quantity, 0);
+                    return (
+                      <div key={order.id} className="held-order-card">
+                        <div className="held-order-info">
+                          <div className="held-order-title">{order.label}</div>
+                          <div className="held-order-meta">
+                            {order.order_type === 'DINE_IN' ? 'Dine-In' : 'Takeaway'} • {order.items.reduce((s, i) => s + i.quantity, 0)} item •{' '}
+                            {new Date(order.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+                          </div>
+                          <div className="held-order-price">{formatRupiah(orderSub)}</div>
+                        </div>
+                        <div className="held-order-actions">
+                          <Button variant="primary" size="sm" onClick={() => handleResumeHeldOrder(order)}>
+                            Muat
+                          </Button>
+                          <button
+                            type="button"
+                            className="held-order-delete-btn"
+                            onClick={() => handleDeleteHeldOrder(order.id)}
+                            title="Hapus pesanan tersimpan"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Floating Bottom Cart Bar (Khusus Layar HP Standar) */}
       {totalItems > 0 && !isMobileCartOpen && (
@@ -243,7 +500,7 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({ onProceedToCheckout })
             </div>
             <div className="mobile-cart-floating-price-wrap">
               <span className="mobile-cart-floating-label">{orderType === 'DINE_IN' ? 'Dine-In' : 'Takeaway'}</span>
-              <span className="mobile-cart-floating-total">{formatRupiah(subtotal)}</span>
+              <span className="mobile-cart-floating-total">{formatRupiah(total)}</span>
             </div>
           </div>
 

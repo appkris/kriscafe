@@ -129,15 +129,57 @@ export const transactionRepository = {
   },
 
   /**
-   * Menghitung rangkuman omzet dan menu terlaris hari ini
+   * Membatalkan transaksi (Void) dan mengembalikan kuota stok menu secara atomik
    */
-  async getDailySummary(): Promise<DailySummary> {
-    const today = new Date();
-    const startOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate()).toISOString();
+  async voidTransaction(transactionId: string): Promise<void> {
+    const now = new Date().toISOString();
 
+    await db.transaction('rw', [db.transactions, db.transaction_items, db.menus], async () => {
+      const trx = await db.transactions.get(transactionId);
+      if (!trx) {
+        throw new Error('Transaksi tidak ditemukan');
+      }
+      if (trx.status !== 'COMPLETED') {
+        throw new Error('Transaksi sudah dibatalkan sebelumnya');
+      }
+
+      await db.transactions.update(transactionId, {
+        status: 'CANCELLED',
+        synced_to_server: false
+      });
+
+      const items = await db.transaction_items
+        .where('transaction_id')
+        .equals(transactionId)
+        .toArray();
+
+      for (const item of items) {
+        const menuItem = await db.menus.get(item.menu_id);
+        if (menuItem && !menuItem.is_unlimited_stock) {
+          await db.menus.update(item.menu_id, {
+            stock: menuItem.stock + item.quantity,
+            updated_at: now
+          });
+        }
+      }
+    });
+  },
+
+  async getByDateRange(startIso: string, endIso: string): Promise<Transaction[]> {
+    return await db.transactions
+      .where('created_at')
+      .between(startIso, endIso, true, true)
+      .reverse()
+      .toArray();
+  },
+
+  /**
+   * Menghitung rangkuman omzet dan menu terlaris berdasarkan rentang tanggal
+   */
+  async getSummaryByDateRange(startIso: string, endIso: string, labelDate?: string): Promise<DailySummary> {
     const transactions = await db.transactions
       .where('created_at')
-      .aboveOrEqual(startOfDay)
+      .between(startIso, endIso, true, true)
       .filter(t => t.status === 'COMPLETED')
       .toArray();
 
@@ -152,11 +194,12 @@ export const transactionRepository = {
       return t.id;
     });
 
-    // Ambil seluruh detail item hari ini untuk statistik menu terlaris
-    const items = await db.transaction_items
-      .where('transaction_id')
-      .anyOf(transactionIds)
-      .toArray();
+    const items = transactionIds.length > 0
+      ? await db.transaction_items
+          .where('transaction_id')
+          .anyOf(transactionIds)
+          .toArray()
+      : [];
 
     const itemMap = new Map<string, { menu_id: string; menu_name: string; quantity: number; revenue: number }>();
     let totalItemsSold = 0;
@@ -179,7 +222,7 @@ export const transactionRepository = {
       .slice(0, 5);
 
     return {
-      date: today.toISOString().slice(0, 10),
+      date: labelDate || startIso.slice(0, 10),
       totalRevenue,
       totalTransactions: transactions.length,
       totalCash,
@@ -187,5 +230,15 @@ export const transactionRepository = {
       totalItemsSold,
       topSellingItems
     };
+  },
+
+  /**
+   * Menghitung rangkuman omzet dan menu terlaris hari ini
+   */
+  async getDailySummary(): Promise<DailySummary> {
+    const today = new Date();
+    const startOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 0, 0, 0, 0).toISOString();
+    const endOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 59, 59, 999).toISOString();
+    return this.getSummaryByDateRange(startOfDay, endOfDay, today.toISOString().slice(0, 10));
   }
 };

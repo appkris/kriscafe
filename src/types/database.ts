@@ -80,6 +80,31 @@ export interface StoreSetting {
   value: string;
 }
 
+export type DiscountType = 'NOMINAL' | 'PERCENT';
+
+export interface HeldOrderItem {
+  id: string;
+  menuId: string;
+  name: string;
+  price: number;
+  quantity: number;
+  notes?: string;
+  isUnlimitedStock: boolean;
+  stock: number;
+}
+
+export interface HeldOrder {
+  id: string;
+  label: string;
+  order_type: OrderType;
+  table_number?: string;
+  customer_name?: string;
+  discount_type: DiscountType;
+  discount_value: number;
+  items: HeldOrderItem[];
+  created_at: string;
+}
+
 export interface DailySummary {
   date: string;
   totalRevenue: number;
